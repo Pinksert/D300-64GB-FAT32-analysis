@@ -229,3 +229,15 @@ python3 check_d300_fat32.py --calc 125040640
   - `D300_111_fat64_patch.zip`（`patch_d300_fat64.py` 与 `B3000111_fat64.bin`）
   - `check_d300_fat32.py`（只读检测与零填充计算脚本）
   - `d300_fat64_research_archive.md`（本归档文档）
+
+---
+
+## 8. 复现与子模块说明
+
+本仓库已将 `D300-firmware-analysis` 与 `D300-emulator-analysis` 添加为 Git 子模块，拉取后可直接运行 `patch_d300_fat64.py`：
+
+```bash
+git clone --recurse-submodules https://github.com/Pinksert/D300-64GB-FAT32-analysis.git
+cd D300-64GB-FAT32-analysis
+python3 patch_d300_fat64.py
+```

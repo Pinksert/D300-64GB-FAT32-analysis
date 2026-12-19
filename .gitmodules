@@ -1,0 +1,6 @@
+[submodule "D300-firmware-analysis"]
+	path = D300-firmware-analysis
+	url = https://github.com/Pinksert/D300-firmware-analysis.git
+[submodule "D300-emulator-analysis"]
+	path = D300-emulator-analysis
+	url = https://github.com/Pinksert/D300-emulator-analysis.git
