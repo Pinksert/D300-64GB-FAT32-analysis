@@ -1,0 +1,231 @@
+# Nikon D700 v1.02 → D300 v1.11 的 64 GB CF 卡（FAT32）支持研究归档
+
+> 整理日期：2026-12-19  
+> 状态：**静态分析与仿真验证完成（`fr_emu` / `frbox`）；未在真机硬件上实测。**  
+> 本归档汇总了从 D700 固件比对、D300 漏洞定位、最小补丁设计、仿真验证到“不刷固件的零填充格式化方案”的全部已核实结论。
+
+---
+
+## 1. 背景与根因结论（D700 v1.01 → v1.02）
+
+Nikon 于 2010 年 1 月 6 日发布的 D700 v1.02（与 D3、D3X、D300S 同步）增加了对 **64 GB CF 卡**的支持（仅 **FAT32**，不支持 exFAT）。
+
+### 1.1 D700 固件基本信息
+| 文件 | 大小 | SHA-256 | MD5 | 版本字符串 |
+|---|---:|---|---|---|
+| `D7000101.bin` | `7,864,322` B (`0x780002`) | `5aef941ae4cc457cad6d6109e38ae3586a2dba950760932f00ad338692f21d9d` | `23c17e27d83e13252cb1cf6db1d85879` | `Ver.1.01A D700 2008/11/14 for mass production` |
+| `D7000102.bin` | `7,864,322` B (`0x780002`) | `19c7e1dd01f7f1e60e8bdcc701cb9375da4b33c1c41e7924515a995ad0c0a045` | `30c5f4e0432e478c58a29f3b2f343cd9` | `Ver.1.02f D700 2009/12/25 for mass production` |
+
+- 架构：大端 Fujitsu FR，未加密。
+- 线性地址映射：`file_off = vaddr + 0x40002`（`0x160000` 处有 2 字节 `ff ff` 前缀）。
+- 标准化比对确认：v1.01 与 v1.02 之间**仅有的 FAT 逻辑变更**是两处各 `+18 B` 的反向空闲簇扫描补丁：
+  - `Func A`（FAT16）：`1.01 @ 0x1F3616` → `1.02 @ 0x1F56C0`（`vaddr 0x1B56BE`）
+  - `Func B`（FAT32）：`1.01 @ 0x1F3E4E` → `1.02 @ 0x1F5F0A`
+- 格式化簇大小表（`1.01 @ 0x243D2E`、`1.02 @ 0x244092`）与 FAT32 坏簇标记（`0x0FFFFFF7`）均未改动。
+
+### 1.2 漏洞机制
+`g_volumes[]` 结构体（步长 `0x60` B；D700 `1.01 = 0x9F048B28`、`1.02 = 0x9F048E50`；D300 `1.11 = 0x9F5AF21C`）相关字段：
+
+| 偏移 | 类型 | 含义 |
+|---|---|---|
+| `+0x31` | `uint8_t` | `sectors_per_cluster` (`spc`) |
+| `+0x32` | `uint8_t` | `BPB_NumFATs` |
+| `+0x33` | `uint8_t` | FS 类型（`1`=FAT12，`2`=FAT16，`3`=FAT32） |
+| `+0x34` | `uint16_t` | `bytes_per_sector` |
+| `+0x36` | `uint16_t` | `entries_per_sector` (`eps`: FAT16=`256`, FAT32=`128`) |
+| `+0x40` | `uint32_t` | `fat_sectors` (`BPB_FATSz16/32`) |
+| `+0x44` | `uint32_t` | `total_sectors` (`BPB_TotSec32`) |
+| `+0x48` | `uint32_t` | `fat_start_sector` (`BPB_RsvdSecCnt`) |
+| `+0x4C` | `uint32_t` | `data_start_sector` |
+| `+0x58` | `uint32_t` | `total_fat_entries` (`total_clusters + 1`) |
+
+- **原版错误逻辑**：
+  - `n_secs = vol->fat_sectors (+0x40)`（含对齐填充）
+  - `rem_ents = vol->total_fat_entries (+0x58) % (eps * 32)`（按真实有效表项算）
+  - 当格式化工具将 `BPB_FATSz32` 向上对齐放大后，真实 FAT 末尾之外会多出全零填充扇区；反向扫描起始 LBA 与 `rem_ents` 脱节，导致越界读取填充扇区并误将 `0x00000000` 统计为空闲簇。
+- **修复逻辑**：
+  - 改用 `__udiv32` 计算 `n_secs = (vol->total_fat_entries + (eps - 1)) / eps`，保留 `__umod32` 计算 `rem_ents`。
+
+特征字节：
+- **漏洞 36 字节特征**（D700 1.01 与 D300 1.11 完全一致）：
+  `c4 8d 00 01 c4 0d 00 02 8b 18 a6 28 8b 89 ac 19 8b 91 b0 51 3f f1 c3 6d c1 f1 01 0b 82 19 b4 5b c5 8d 00 04`
+- **D700 1.02 修复 16 字节特征**：
+  `b7 50 a6 c0 3f 60 c3 6d 01 05 c5 8d 3f 75 00 04`
+
+---
+
+## 2. D300 v1.11（`B3000111.bin`）核查结果
+
+### 2.1 容器与校验机制（无加密）
+与 D300S / D600 等使用 `nikon_fw.py` XOR 加密容器（`T1`/`T2`/`T3`/`FIX`）的机型不同，**D300 v1.11 官方升级包解压后就是两个独立的明文 `.bin` 镜像**，无外层加密容器：
+
+| 文件 | 大小 | 尾部 CRC-16/CCITT-FALSE | SHA-256 |
+|---|---:|---|---|
+| `A3000111.bin` | `0x80002` B | `0x4F36` | — |
+| `B3000111.bin` | `0x700000` B | `0x9F23` | `21af31a47cb3b1d3137ed655da1c20cce9f6a1b53b4ee3a7f3ff2a4f0f91b574` |
+| `B3000111_fat64.bin`（补丁版） | `0x700000` B | `0xC464` | `e6347113c3773dbc53da2c34c60353544fee73610e13175653f48c208f59ad9e` |
+
+- 校验算法：大端 CRC-16/CCITT-FALSE（多项式 `0x1021`，初值 `0x0000`，覆盖 `data[:-2]`，等价于 `binascii.crc_hqx(data[:-2], 0)`）。
+- 线性地址映射：`vaddr = file_off + 0x40000`。
+
+### 2.2 关键函数与地址
+- `g_volumes[]`：`0x9F5AF21C`
+- `__udiv32`：`0x001B66C4`（`foff 0x1766C4`，仅破坏 `r4`、`mdl`、`mdh` 和标志位）
+- `__umod32`：`0x001B67A8`（`foff 0x1767A8`）
+- `read_fat_sectors`：`0x001B2416`
+- `Func A`（FAT16）：入口 `0x001B06FA`，hook `0x001B0712`（`foff 0x170712`），汇聚点 `0x001B0736`
+- `Func B`（FAT32）：入口 `0x001B0F32`，hook `0x001B0F4A`（`foff 0x170F4A`），汇聚点 `0x001B0F6E`
+- 调用链：挂载流程 `0x001B2C1E` → 分发器 `0x001B1570` → `Func A` / `Func B` / FAT12(`0x001AFD48`)；若返回值 `< 0`，`0x001B2C2A` 直接走挂载失败分支，否则写入 `vol+0x5C`。
+- 纯 `0xFF` 代码洞：`foff 0x550000..0x551000`（`vaddr 0x00590000..0x00591000`）。
+
+### 2.3 其他相关模块排查（均无 32 GiB 硬限制）
+1. **FAT32 挂载参数初始化（`0x001B27E0..0x001B28DE`）**
+   - `total_sectors (+0x44)` 按完整 32 位无符号解析（上限 2 TiB）。
+   - `data_start_sector (+0x4C) = fat_start_sector + fat_sectors * num_fats`（32 位无符号，保留对齐填充是正确的）。
+   - `total_fat_entries (+0x58) = (total_sectors - data_start_sector) / sectors_per_cluster + 1`（无符号 `__udiv32`）。
+   - 阈值检查（`0x001B28CA..0x001B28D8`）：仅检查 `>= 0xFFF5`（不足返回 `0x80001006`），无上界截断。
+2. **参数校验函数（`0x001B2EC0..0x001B2F4A`）**
+   - 仅检查 `bytes_per_sector == sector_size`、各扇区偏移单调关系及 `sectors_per_cluster != 0`，无 32 GiB/64 GiB 限制。
+3. **内置 FAT32 格式化簇大小表（`0x001E275C..0x001E278C`，与 D700 v1.02 逐字节一致）**
+   - `0x00010428`（~32.5 MiB）→ `1` 扇区/簇（512 B）
+   - `0x00082000`（260 MiB）→ `1` 扇区/簇（512 B）
+   - `0x01000000`（8 GiB）→ `8` 扇区/簇（4 KB）
+   - `0x02000000`（16 GiB）→ `16` 扇区/簇（8 KB）
+   - `0x04000000`（32 GiB）→ `32` 扇区/簇（16 KB）
+   - `0xFFFFFFFF`（> 32 GiB）→ **`64` 扇区/簇（32 KB）**
+4. **每卷缓存池初始化（`0x001B28E8`）**
+   - 每卷分配 `0x14200` B（80.5 KiB）：
+     - FAT 扇区缓存 `0x9F5AEE08`：`0x20` 个 `0x200` B 节点（`0x4000` B）
+     - 辅助单扇区缓存 `0x9F5AEDE8`（`+0x4000..+0x4200`）
+     - 簇缓存池 `0x9F5AEAD8`（`+0x4200..+0x14200`，总长 **`0x10000` B = 64 KiB**）。64 GB FAT32 在 32 KB 簇下（`512 × 64 = 0x8000`）可正常分配 2 个完整簇缓存节点。
+5. **容量常量 `LDI:32` 扫描（FAT 区 `0x001A8000..0x001B8000`）**
+   - `0x04000000`（32 GiB）：**0 处**
+   - `0x08000000`（64 GiB）：**0 处**
+   - `0x0FFFFFFF`（全固件）：**0 处**
+   - `0x03FFFFFF`（全固件）：**0 处**
+   - `0x0FFFFFF7`（FAT32 坏簇标记）：**3 处**（`0x001B0D84`、`0x001B0E20`、`0x001B0EB4`）
+
+---
+
+## 3. 最小化补丁方案（仅改动 188 字节）
+
+- `Func A`：`0x001B0712` 写入 `9f 8c 00 59 00 00 97 0c`（后接 14 个 `nop` `9f a0`）→ cave `0x00590000`（`58 B`）→ 汇聚点 `0x001B0736`。
+- `Func B`：`0x001B0F4A` 写入 `9f 8c 00 59 00 40 97 0c`（后接 14 个 `nop` `9f a0`）→ cave `0x00590040`（`58 B`）→ 汇聚点 `0x001B0F6E`。
+- 已验证两个 hook 区间内部均无 32 位字面量地址引用。
+
+`Func B` Stub 反汇编（`fr_dis.py`）：
+```text
+00590040  c36d           ldi:8    #0x36, r13       ; eps offset
+00590042  010b           lduh     r0, r11          ; r11 = eps
+00590044  c58d           ldi:8    #0x58, r13       ; total_fat_entries offset
+00590046  0004           ld       r0, r4           ; r4 = total_fat_entries
+00590048  8b48           mov      r4, r8           ; save total_fat_entries
+0059004A  a6b4           add      r11, r4
+0059004C  a5f4           add2     #-1, r4
+0059004E  9f8c001b66c4   ldi:32   #0x1B66C4, r12   ; __udiv32
+00590054  9f1c           call:d   r12
+00590056  8bb5           mov      r11, r5          ; divisor = eps
+00590058  8b42           mov      r4, r2           ; r2 = n_secs
+0059005A  8b84           mov      r8, r4           ; restore r4 = total_fat_entries
+0059005C  c48d           ldi:8    #0x48, r13       ; fat_start_sector
+0059005E  0001           ld       r0, r1
+00590060  8b18           mov      r1, r8
+00590062  a628           add      r2, r8           ; r8 = fat_start + n_secs
+00590064  8b29           mov      r2, r9
+00590066  8b21           mov      r2, r1
+00590068  b051           lsr      #0x5, r1
+0059006A  3ff1           st       #-4, r1          ; local[-4] = n_secs >> 5
+0059006C  c1f1           ldi:8    #0x1F, r1
+0059006E  8219           and      r1, r9           ; r9 = n_secs & 0x1F
+00590070  b45b           lsl      #0x5, r11        ; r11 = eps << 5
+00590072  9f8c001b0f6e   ldi:32   #0x1B0F6E, r12   ; rejoin before __umod32
+00590078  970c           jmp      r12
+```
+末尾重算 CRC-16：`0x9F23` → **`0xC464`**。
+
+---
+
+## 4. 仿真验证结果（`D300-emulator-analysis`）
+
+> 说明：当前环境未预编译 `qemu-system-fr`，且 `emu/frbox/` 与 `qemu-fr/hw/` 尚无物理 CF/IDE 控制器模型；所有验证均基于仓库内置的 `emu/fr_dis.py`、`emu/fr_emu.py` 和 `frbox`。
+
+### 4.1 `fr_emu.py` 单元测试矩阵
+| 用例 | 原版 `r8` / `local[-4]` / `r9` | 补丁 `r8` / `local[-4]` / `r9` | 期望 `n_secs` | 结论 |
+|---|---:|---:|---:|---|
+| FAT16 正常（无填充） | `288` / `8` / `0` | `288` / `8` / `0` | `256` | 一致 |
+| FAT16 带填充 | `292` / `8` / `4` | `286` / `7` / `30` | `254` | 已修复 |
+| FAT32 16GB 正常 | `3939` / `122` / `3` | `3939` / `122` / `3` | `3907` | 一致 |
+| FAT32 32GB 整除 | `7712` / `240` / `0` | `7712` / `240` / `0` | `7680` | 一致 |
+| FAT32 64GB 对齐填充 | `18432` / `512` / `0` | `17307` / `476` / `27` | `15259` | 已修复 |
+| FAT32 边界余数=1 | `16128` / `500` / `0` | `15129` / `468` / `25` | `15001` | 已修复 |
+
+穿透原生 `__umod32` 至 `0x001B0F78`（64 GB 对齐填充，`total_fat_entries = 1,953,125`）：
+- 原版：`r8 = 18432`，`r4 = 3429`，`local[-4] = 512`，`r9 = 0`
+- 补丁：`r8 = 17307`，`r4 = 3429`（`1953125 % 4096`），`local[-4] = 476`，`r9 = 27`
+
+### 4.2 `frbox` 启动黄金基准回归（`d300-b`）
+从复位入口运行至 `0x000407D8`（`spin_guard=False`）：
+- 原版 `B3000111.bin`：`191,519` 步，`halted=False`
+- 补丁 `B3000111_fat64.bin`：`191,519` 步，`halted=False`
+- 22 项快照字段（`R0–R15`、`PS`、`TBR/RP/SSP/USP/MDH/MDL` 等）：**0 项差异**。
+
+### 4.3 64 GB CF 卡插入模拟（完整 `Func B`）
+虚拟卷参数：`fat_start = 2048`，`eps = 128`，`total_fat_entries = 1,953,125`（真实 `n_secs = 15,259`），`BPB_FATSz32 = 16,384`（含 `1,125` 个全零填充扇区 `17307..18431`），有效簇中仅末尾 3 个簇（`1,953,122..1,953,124`）空闲；拦截 `read_fat_sectors`（`0x001B2416`）并初始化 `*(0x9F5AEE08 + 0x04 + 0x0C) = 0x9F600000`：
+
+| 镜像 | 首次读取 `(lba, count)` | 统计空闲簇数 (`out_count`) | 下一批读取 |
+|---|---|---|---|
+| 原版 `B3000111.bin` | `(18400, 32)` | **`3430`（误扫全零填充区）** | `(18368, 32)` |
+| 补丁版 `B3000111_fat64.bin` | **`(17280, 27)`** | **`3`（完全正确）** | `(17248, 32)` |
+
+---
+
+## 5. 不修改固件时的解决方案与跨设备兼容性
+
+### 5.1 为什么不刷固件也能规避
+只要让 64 GB CF 卡的 FAT32 满足：
+$$\text{BPB\_FATSz32} = \left\lceil \frac{\text{total\_clusters} + 1}{128} \right\rceil$$
+即 **FAT 表末尾零填充**，原版 `Func B` 与补丁版的计算结果完全等价。
+
+### 5.2 推荐格式化参数（标准兼容布局）
+- 分区表：**MBR**，单主分区，类型 `0x0C`（FAT32 LBA），不要 GPT。
+- 逻辑扇区大小：**512 B**。
+- 簇大小：**32 KB**（`sectors_per_cluster = 64`），不要用 64 KB 簇。
+- `BPB_NumFATs`：**2**（64 GB 卡上两份 FAT 共约 15 MiB）。
+- `BPB_FATSz32`：精确等于 `ceil((total_clusters + 1) / 128)`（零填充）。
+- 跨设备兼容性：该布局完全符合 FAT32 标准，Windows / macOS / Linux / 手机读卡器 / 其他相机均可原生读写；仅受 FAT32 单文件 4 GB 上限约束，且后续避免在其他设备上重格。
+
+### 5.3 配套脚本 `check_d300_fat32.py`
+纯 Python 3 只读检测与零填充参数计算工具：
+```bash
+# 检测 CF 卡或镜像
+python3 check_d300_fat32.py /dev/sdb
+# 仅检测 512 字节 VBR/PBR
+python3 check_d300_fat32.py --vbr-only pbr.bin
+# 仅按分区总扇区数计算零填充参数
+python3 check_d300_fat32.py --calc 125040640
+```
+（例如 `TotSec32 = 125040640`、`part_start = 2048` 时，推荐 `RsvdSecCnt = 70`、`BPB_FATSz32 = 15261`，按 64 扇区对齐且零填充。）
+
+---
+
+## 6. 真机风险与恢复手段
+
+1. **保留原版备份**：准备小容量 FAT16/FAT32 CF 卡，放好官方原版 `B3000111.bin`（或 v1.10/v1.11 原包）。
+2. **软隔离**：不修改 `A3000111.bin` 与 B 启动引导区；刷写时保证满电或稳定外接电源。
+3. **硬恢复兜底**：若要做真机固件实验，优先使用测试机/二手拆机主板，或先用外部编程器完整 Dump 并双倍校验 B 固件 NOR Flash 芯片的原始 1:1 物理镜像，变砖后可直写复原。
+4. **未验证事项**：尚未核对 D300 机内升级器对同版本号/文件名的检查逻辑，也未反汇编底层 CF/IDE 寄存器发令（LBA28 上限为 128 GiB，64 GB 在其内）及主板 Flash 丝印型号。
+
+---
+
+## 7. 参考仓库与本会话产物
+
+- 参考仓库：
+  - `https://github.com/Pinksert/Nikon-DSLR-AF-P-Fujitsu-FR`
+  - `https://github.com/simeonpilgrim/ghidra_fujitsu_fr`
+  - `https://github.com/Pinksert/D300-firmware-analysis`
+  - `https://github.com/Pinksert/D300-emulator-analysis`
+- 已生成文件：
+  - `D700_firmware_bins.zip`（解压出的 `D7000101.bin` 与 `D7000102.bin`）
+  - `D300_111_fat64_patch.zip`（`patch_d300_fat64.py` 与 `B3000111_fat64.bin`）
+  - `check_d300_fat32.py`（只读检测与零填充计算脚本）
+  - `d300_fat64_research_archive.md`（本归档文档）
