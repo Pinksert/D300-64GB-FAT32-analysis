@@ -83,31 +83,6 @@ def make_fat_stub(rejoin_va):
     ])
 
 
-def make_free16b_stub(rejoin_va):
-    """
-    Replaces 0x00153C94..0x00153CA6:
-      r0 = cluster_bytes (local[-12]), r1 = free_clusters (local[-8])
-      mdh:mdl = (r0 >> 4) * r1  (64-bit unsigned product, 16-byte units)
-      if mdh != 0 or mdl > 0x3FFFFFFF: r0 = 0x3FFFFFFF (16 GiB - 16 B)
-      else: r0 = mdl
-      *(uint32_t *)0x9F5905CC = r0
-      jmp rejoin_va
-    """
-    return b"".join([
-        b"\x2f\xd0",                     # +0x00: ld     #-12, r0
-        b"\x2f\xe1",                     # +0x02: ld     #-8, r1
-        b"\xb0\x40",                     # +0x04: lsr    #0x4, r0
-        b"\xab\x01",                     # +0x06: mulu   r0, r1
-        b"\xb7\x40",                     # +0x08: mov    dr4 (mdh), r0
-        b"\xa8\x00",                     # +0x0A: cmp    #0x0, r0
-        b"\xe3\x04",                     # +0x0C: bne    +8  -> clamp (+0x16)
-        b"\xb7\x50",                     # +0x0E: mov    dr5 (mdl), r0
-        b"\xa8\x00",                     # +0x10: cmp    #0x0, r0
-        b"\xeb\x04",                     # +0x12: bge    +8  -> store (+0x1C)
-        b"\x9f\x80\x7f\xff\xff\xff",     # +0x14? WAIT check exact offsets below!
-    ])
-
-
 def make_free16b_stub_exact(rejoin_va):
     # Carefully compute branch displacements (target = pc + 2 + disp*2)
     # +0x00: 2f d0          ld #-12, r0

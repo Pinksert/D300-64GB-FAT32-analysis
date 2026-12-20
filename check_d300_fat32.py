@@ -126,6 +126,13 @@ def inspect_bpb(vbr: bytes, part_start: int = 0):
     print(f"  BPB_FATSz32     : {fat_sz}")
     print(f"  尾部填充扇区数  : {padding}")
 
+    data_bytes = data_sectors * bps
+    if data_bytes >= (32 * 1024**3):
+        issues.append(
+            f"数据区容量达 {data_bytes / (1024**3):.2f} GiB (>= 32 GiB)：零填充只解决 Func B 误计，"
+            "原版 D300 v1.11 仍会因 g_free_16b (0x9F5905CC) 有符号溢出持续显示 FULL；"
+            "不刷固件须缩至 < 32 GiB（实测 <= 31 GB），或刷入 v3 补丁。"
+        )
     if total_fat_entries < 0xFFF5:
         issues.append(f"簇数过少 ({total_fat_entries} < 65525)，D300 FAT32 挂载将返回 0x80001006")
     if padding > 0:
@@ -163,6 +170,9 @@ def print_recommendation(tot_sec: int, spc: int = 64, bps: int = 512,
     print(f"  data_start      : {data_start} (LBA {part_start + data_start})")
     print(f"  参考命令 (Linux/WSL, 注意替换设备名并先备份数据):")
     print(f"    mkfs.vfat -F 32 -s {spc} -S {bps} -R {rsvd} /dev/sdX1")
+    if (clusters * spc * bps) >= (32 * 1024**3):
+        print("  [WARN] 数据区 >= 32 GiB：零填充仅解决 Func B 误计，原版 D300 v1.11 仍会触发 FULL；")
+        print("         不刷固件须缩至 < 32 GiB（实测 <= 31 GB），或刷入 v3 补丁。")
     print(f"  提示: 格式化后请再跑一次本脚本确认尾部填充扇区数为 0。")
 
 
