@@ -147,7 +147,7 @@ Nikon 于 2010 年 1 月 6 日发布了 D700 v1.02；同日尼康也发布了 D3
 
 ## 4. 仿真验证结果（`D300-emulator-analysis`）
 
-> 说明：本节 4.1–4.3 的矩阵基于仓库内置的 `emu/fr_dis.py`、`emu/fr_emu.py` 和 `frbox` 采集；`emu/frbox/` 与 `qemu-fr/hw/` 目前仍无物理 CF/IDE 控制器模型，无法在仿真器里做完整插卡挂载端到端测试。QEMU `fr-softmmu` 上已编译并补测的部分见 §9.5。
+> 说明：本节 4.1–4.3 的矩阵基于仓库内置的 `emu/fr_dis.py`、`emu/fr_emu.py` 和 `frbox` 采集；`emu/frbox/` 无物理 CF/IDE 控制器模型。QEMU 侧子模块 `qemu-fr/hw/fr/d300_cf.c` 已合入 CF/IDE 控制器模型（v4，`D300_CF=1`），但本节矩阵不依赖该模型；QEMU `fr-softmmu` 上已编译并补测的部分见 §9.5。
 
 ### 4.1 `fr_emu.py` 单元测试矩阵
 | 用例 | 原版 `r8` / `local[-4]` / `r9` | 补丁 `r8` / `local[-4]` / `r9` | 期望 `n_secs` | 结论 |
@@ -289,4 +289,4 @@ D300 v1.11 在 `0x00153C94..0x00153CA4` 将剩余空间按 **16 字节单位**�
 - `parity_run.sh`：A/B 两段 35/35 字段一致（43,445 / 191,519 步）；`B3000112.bin` 到同一停机点 `0x407d8` 也是 35/35、191,519 步；
 - 菜单 UI VNC 抓帧：默认 playlist 非零像素 136,361、`display_opts` 上下文 191,972，均与基线一致；
 - 空间钳位存根（`0x00590080`，`call-on-pc` 从 `0x407DC` 调用）：64 GB / 32 GB / 16 GiB 空卡均输出 `0x3FFFFFFF`，`16 GiB - 1` 输出 `0x3FFFF800`，4 GB 输出 `0x10000000`，0 输出 `0`。
-- 限制：QEMU 侧仍无 CF/IDE 控制器模型，未做完整插卡挂载与 8 处读侧分支端到端测试；这部分仍依赖静态检查与 `fr_emu` 定向用例。
+- 限制：本次 §9.5 回归未启用 CF 镜像（`D300_CF=1`）做插卡挂载，8 处读侧分支的 QEMU 端到端对照尚未纳入本节；子模块 `D300-emulator-analysis` 已合入 CF/IDE 控制器模型 v4（`qemu-fr/hw/fr/d300_cf.c`），后续可直接用该模型补测。
