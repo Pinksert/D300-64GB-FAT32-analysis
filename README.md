@@ -1,6 +1,6 @@
 # Nikon D700 v1.02 → D300 v1.11 的 64 GB CF 卡（FAT32）支持研究归档
 
-> 整理日期：2026-12-19（2026-12-20 修订：v3 16 GiB 钳位、旧产物说明与跨机型样本边界更正）  
+> 整理日期：2026-12-19（2026-12-20 修订：v3 16 GiB 钳位、旧产物说明与跨机型样本边界更正；2026-12-21 并入模拟器子模块自然启动 64 GB FAT32 挂载、三段 Cave 活体命中与固件升级检测链结论）  
 > 状态：**静态比对、`fr_emu`/`frbox` 仿真与 QEMU fr-softmmu 补测完成；第 9 节含 D300 v1.11 真机行为确认（仅原版固件现象，补丁未做真机刷写验证）。**  
 > 本归档汇总了从 D700 固件比对、D300 漏洞定位、最小补丁设计、仿真/QEMU 验证到“零填充仅解决 `Func B` 误计、不刷固件仍须 `< 32 GiB`”的已核实结论；跨机型历史版本的证据边界见 §9.4 与 `D3_D3X_D300S_64GB_analysis.md` §5/§7。
 
@@ -147,7 +147,7 @@ Nikon 于 2010 年 1 月 6 日发布了 D700 v1.02；同日尼康也发布了 D3
 
 ## 4. 仿真验证结果（`D300-emulator-analysis`）
 
-> 说明：本节 4.1–4.3 的矩阵基于仓库内置的 `emu/fr_dis.py`、`emu/fr_emu.py` 和 `frbox` 采集；`emu/frbox/` 无物理 CF/IDE 控制器模型。QEMU 侧子模块 `qemu-fr/hw/fr/d300_cf.c` 已合入 CF/IDE 控制器模型（v4，`D300_CF=1`），但本节矩阵不依赖该模型；QEMU `fr-softmmu` 上已编译并补测的部分见 §9.5。
+> 说明：本节 4.1–4.3 的矩阵基于仓库内置的 `emu/fr_dis.py`、`emu/fr_emu.py` 和 `frbox` 采集；`emu/frbox/` 无物理 CF/IDE 控制器模型。QEMU 侧子模块 `qemu-fr/hw/fr/d300_cf.c` 已合入 CF/IDE 控制器模型（v4，`D300_CF=1`）与自然启动 FAT32 挂载断言 `probe_natural_fat32.py`（64 项 PASS），但本节矩阵不依赖该模型；QEMU `fr-softmmu` 上已编译并补测的部分见 §9.5（子模块 `c444e9b` 另含 `docs/natural-boot-cf-trace.md`、`docs/b3000112-diff-audit.md`、`docs/cf-fw-update-chain.md`）。
 
 ### 4.1 `fr_emu.py` 单元测试矩阵
 | 用例 | 原版 `r8` / `local[-4]` / `r9` | 补丁 `r8` / `local[-4]` / `r9` | 期望 `n_secs` | 结论 |
@@ -218,7 +218,7 @@ python3 check_d300_fat32.py --calc 125040640
 1. **保留原版备份**：准备小容量 FAT16/FAT32 CF 卡，放好官方原版 `B3000111.bin`（或 v1.10/v1.11 原包）。
 2. **软隔离**：不修改 `A3000111.bin` 与 B 启动引导区；刷写时保证满电或稳定外接电源。
 3. **硬恢复兜底**：若要做真机固件实验，优先使用测试机/二手拆机主板，或先用外部编程器完整 Dump 并双倍校验 B 固件 NOR Flash 芯片的原始 1:1 物理镜像，变砖后可直写复原。
-4. **未验证事项**：尚未核对 D300 机内升级器对同版本号/文件名的检查逻辑，也未反汇编底层 CF/IDE 寄存器发令（LBA28 上限为 128 GiB，64 GB 在其内）及主板 Flash 丝印型号。
+4. **升级检测链与 CF 寄存器口径（模拟器子模块结论，非真机刷写）**：D300 根目录扫描 `B300????.BIN` / `A300????.BIN`（入口 `0x0017A60E`），`0x0017B52E` 对 B 段文件严格校验大小 `0x700000`、签名串 `D300FirmwareSignature`（`0x001C2C38`）与 9 字节版本串（`0x001C2C50`），该函数不做全文件 CRC；客户机内注入实测 9/9 PASS，v1.11 宿主可识别并接受 `B3000112.BIN`（读出 `Ver.1.12 `）。CF/IDE 控制器与 FR30 片上 DMAC 寄存器口径已在 QEMU 模型中静态/动态核对（子模块 `results/analysis/cf_model_integration.md`）。仍未经真机验证：菜单入口 `0x0021C1F6 → 0x0017A60E` 到实际 Flash 擦写/重启的完整刷机流程、硬件时序与主板 Flash 丝印型号。
 
 ---
 
@@ -228,7 +228,7 @@ python3 check_d300_fat32.py --calc 125040640
   - `https://github.com/Pinksert/Nikon-DSLR-AF-P-Fujitsu-FR`
   - `https://github.com/simeonpilgrim/ghidra_fujitsu_fr`
   - `https://github.com/Pinksert/D300-firmware-analysis`
-  - `https://github.com/Pinksert/D300-emulator-analysis`
+  - `https://github.com/Pinksert/D300-emulator-analysis`（本次并入结论对应 `docs/natural-boot-cf-trace.md`、`docs/b3000112-diff-audit.md`、`docs/cf-fw-update-chain.md`）
 - 已生成文件：
   - `D700_firmware_bins.zip`（解压出的 `D7000101.bin` 与 `D7000102.bin`）
   - `D300_111_fat64_patch.zip`（旧版归档；当前 v3 的 `B3000111_fat64.bin` 请按 §8 运行 `patch_d300_fat64.py` 生成，不入库）
@@ -272,6 +272,7 @@ D300 v1.11 在 `0x00153C94..0x00153CA4` 将剩余空间按 **16 字节单位**�
 - 新 CRC-16：**`0x3DA8`**
 - 新 SHA-256：`66443c554c33a897192e3558e1991673a8989a05e913093be19d1385ffd44c9f`
 - 已通过 `fr_emu` 9 组 `g_free_16b` 用例（0 B 至 256 GB）+ `Func A`/`Func B` 用例 + `frbox` 启动黄金基准（`0x000407D8`，`191,519` 步，0 差异）。
+- 全量 246 字节差异审计（8 个区间、CRC-16/XMODEM 复算、Cave A/B/C 静态安全性）见模拟器子模块 `docs/b3000112-diff-audit.md`；自然启动 A/B 与 Cave 命中见 §9.5。
 
 > 注：若不修改固件，因 `0x9F5905CC` 在恰为 `32 GiB` 时已达 `0x80000000`（有符号为负），任何剩余空间 `≥ 32 GiB` 的 FAT32 分区都会持续显示 `FULL`；不刷固件的直接办法是将分区缩至 **`< 32 GiB`**（实测 `≤ 31 GB`）。刷入 v3 补丁后，实际剩余空间 `≥ 16 GiB` 时显示值封顶为 `0x3FFFFFFF`（见 §9.2）；按钳位逻辑推断，32 GiB 卡可不再触发 `FULL`（可用空间显示封顶约 16 GiB，但尚未做 32 GiB 整卡挂载读写或真机刷写验证）。
 
@@ -281,6 +282,7 @@ D300 v1.11 在 `0x00153C94..0x00153CA4` 将剩余空间按 **16 字节单位**�
   - 文件名：`B3000112.bin`（`7,340,032` B，相对原版 `B3000111.bin` 共改动 `246` B）
   - CRC-16（init=0）：**`0xA4A1`**
   - SHA-256：`5fe04aa17f9cdeb3d7510b97b67414ee6f0a8286d39ce6920778b202860e8d61`
+- 升级检测链核对（模拟器子模块 `docs/cf-fw-update-chain.md`；`probe_fw_update_inject.py` 9/9 PASS）：根目录按 `B300????.BIN` 匹配，`0x0017B52E → 0x0017B71A` 仅校验文件大小 `0x700000`、`D300FirmwareSignature` 签名与版本串（不做全文件 CRC）；v1.11 宿主对 `B3000112.BIN` 返回 `1` 并读出 `Ver.1.12 `。证据边界：经 `gdbstub` 劫持 `tid=1` 直接调用该函数，未覆盖菜单入口 `0x0021C1F6 → 0x0017A60E` 到实际 Flash 擦写/重启，也未在真机刷写验证。
 - 实机确认：原版 D300 v1.11 将分区缩至 `≤ 31 GB` 后彻底消除 `FULL`（32 GiB 数学边界见 §9.1）。
 - 跨机型证据边界：
   - **可直接证明（2010 前后样本）**：仅 D700 v1.01（2008/11/14）→ v1.02（2009/12/25，2010-01-06 发布）显示 `lsr #0x4` → `lsr #0x6` 并同步缩放读取端常量。
@@ -298,4 +300,10 @@ D300 v1.11 在 `0x00153C94..0x00153CA4` 将剩余空间按 **16 字节单位**�
   - **填充 FAT32 +4,096 假空闲簇对照**：`BPB_FATSz32` 比实际需求多 32 扇区（= 4,096 个全零 FAT 项）。B3000112 统计空闲簇 **131,035**（`0x9F5905CC = 0x0FFED800`）；原版 B3000111 为 **135,131**（`0x107ED800`），恰好多计 **4,096** 个假空闲簇——Func B cave（`0x00590040`）在原版/补丁版间的端到端差异得到复现。
   - **未填充对照（`pad=0`）**：两版均为 131,036（`0x0FFEE000`），一致。
   - **带文件镜像回归**：镜像含 `MISC/AUTPRINT.MRK`（1,024 B）与根目录 `PICCON01.NCP`（638 B）。挂载并写入默认 `NIKON001.DSC` / `DCIM` 后，两文件 SHA-256 前后一致、未被改写；空闲簇 131,032（131,038 − 6 个已用簇），CF 命令计数 48。
-- 限制：子模块 `1d7fec7` 已合入 CF v4 模型（`gate_cf.log` 中 52 项 `d300_cf` 控制器断言通过）；上述 CF 端到端为 QEMU 合成镜像验证，完整自然开机后的插卡挂载与全部 8 处读侧分支尚未在真实 D300 + 实体 64 GB CF 卡上实测，8 处读侧分支的 `FULL` 判定 UI 路径仍依赖静态检查与 §9.1 的实机现象。
+- **自然启动端到端（2026-12-21，子模块 `c444e9b`，`probe_natural_fat32.py` 64/64 PASS；`gate_all.sh` 37/37）**：
+  - 最小必需开关：`D300_CF=1` + `D300_CF_IMG` + `D300_SER50_IRQ=1` + `D300_DISPATCH=1` + `D300_TIMER_TICK=1 D300_TIMER_MAX=800`（卡状态用模型默认 `0x2C`；`D300_TIMER_MS=2` 仅加速）。关 `D300_DISPATCH` 或 `D300_SER50_IRQ` 均不挂载（0/2 条 ATA）；`0x84A2` 在未挂载时也可为 1，只是卡检测早期标志，挂载完成以 `g_volumes[0].fs=3` + 根目录/FAT/FSInfo 落盘为准。
+  - **64 GB 零填充镜像**（`tot_sec=125,056,862`，`BPB_FATSz32=15,263`，32 KB 簇）：`B3000112` 挂载成功，卷表 `fs=3 spc=64 nfats=2 fatsec=15263 fatstart=32 datastart=30558 fatents=1,953,537`；`g_free_16b = 0x3FFFFFFF`（钳位生效）；493 条 ATA 命令，根目录生成 `NIKON001.DSC` / `DCIM`，FAT1/FAT2 簇 3/4 均分配，FSInfo `free=1,953,533, next=5`。同镜像原版 `B3000111` 的 `g_free_16b = 0xEE77E800`（有符号 `-294,131,712`，对应 §9.1 `FULL` 根因），端到端复现。
+  - **4 GB 填充镜像**（`BPB_FATSz32=1,056`，多 32 个填充扇区 = 4,096 个假空闲簇）：`B3000112` 为 `0x0FFED800`（131,035 簇），原版 `B3000111` 为 `0x107ED800`（135,131 簇），差 `0x800000` 个 16 B 单位（=128 MiB）；未填充（`0x0FFEE000`，131,036 簇）两版一致。
+  - **三段 Cave 自然启动活体命中**（零注入，`D300_CF_RW=1`）：Cave A（FAT16，64 MiB 镜像）tick 120；Cave B（FAT32，64 GB 镜像）tick 104；Cave C（`g_free_16b` 钳位，64 GB 镜像）tick 170。
+  - **已初始化卡幂等挂载**（4 GB 镜像预置 `NIKON001.DSC`、`DCIM/100NCD30/DSC_0001.JPG`）：零写命令、目录只读扫描不读文件数据簇、运行前后前 5,000 扇区 SHA-256 一致；`g_free_16b=0x0FFEC800`（已用 5 簇）。
+- 限制：子模块固定 `c444e9b`（`gate_all.sh` 37/37、`probe_natural_fat32.py` 64/64）；上述端到端与 Cave 命中仍为 `d300-b` 单 CPU 软件仿真，`D300_TIMER_TICK` 是测试桩（非硬件定时器/PIT 波形模型）、无真实 A 段 CPU 协同，不能替代真实 D300 + 实体 64 GB CF 卡上的插卡挂载、断电/坏扇区/满卡及 8 处读侧 `FULL` UI 路径实测；刷入 `B3000112.bin` 的真机升级流程亦未验证。
