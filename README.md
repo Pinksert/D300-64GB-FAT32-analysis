@@ -32,10 +32,16 @@
 Nikon 于 2010 年 1 月 6 日发布了 D700 v1.02；同日尼康也发布了 D3 v2.02、D3X v1.01、D300S v1.01 的 **64 GB CF 卡**支持更新（仅 **FAT32**，不支持 exFAT）。在这些机型中，本仓库在 2010 年前后的直接样本只有 D700 的升级前后两版；D3 具备 2008 年旧版与 2013 年终态样本，D3X/D300S 仅有 2013 年终态样本，跨机型证据边界见 §0、§9.4 与 `D3_D3X_D300S_64GB_analysis.md` §5/§7。
 
 ### 1.1 D700 固件基本信息
+
+归档位置：`firmware/D700_0101.bin`、`firmware/D700_0102.bin`（明文，非加密容器）。
+
 | 文件 | 大小 | SHA-256 | MD5 | 版本字符串 |
 |---|---:|---|---|---|
-| `D7000101.bin` | `7,864,322` B (`0x780002`) | `5aef941ae4cc457cad6d6109e38ae3586a2dba950760932f00ad338692f21d9d` | `23c17e27d83e13252cb1cf6db1d85879` | `Ver.1.01A D700 2008/11/14 for mass production` |
-| `D7000102.bin` | `7,864,322` B (`0x780002`) | `19c7e1dd01f7f1e60e8bdcc701cb9375da4b33c1c41e7924515a995ad0c0a045` | `30c5f4e0432e478c58a29f3b2f343cd9` | `Ver.1.02f D700 2009/12/25 for mass production` |
+| `D700_0101.bin` | `7,864,322` B (`0x780002`) | `5aef941ae4cc457cad6d6109e38ae3586a2dba950760932f00ad338692f21d9d` | `23c17e27d83e13252cb1cf6db1d85879` | `Ver.1.01A D700 2008/11/14 for mass production` |
+| `D700_0102.bin` | `7,864,322` B (`0x780002`) | `ffb61cb972a262f8713ccd62c72d8f077e88883838523b8d40817dc023eecfa0` | `643cecf83c3c53901135226ff73d8cbe` | `Ver.1.02f D700 2009/12/25 for mass production` |
+
+- 归档：两文件已作为**明文**原始固件补充到 `firmware/`（见 [`firmware/README.md`](firmware/README.md)）；D700 固件是明文大端 FR 固件（不是密文，仅 D300S 官方包为 XOR 容器）。
+- 哈希口径：`D700_0102.bin` 以本次归档实际文件实测值为准（SHA-256 `ffb61cb9...`、MD5 `643cecf8...`；此前清单记录的 `19c7e1dd.../30c5f4e0...` 已按实际文件校正）。两文件均通过版本串与特征复核：v1.01 含旧漏洞 36B 特征 ×2、v1.02 含修复 16B 特征 ×2。
 
 - 架构：大端 Fujitsu FR，未加密。
 - 线性地址映射：`file_off = vaddr + 0x40002`（`0x160000` 处有 2 字节 `ff ff` 前缀）。
@@ -251,7 +257,7 @@ python3 check_d300_fat32.py --calc 125040640
   - `https://github.com/Pinksert/D300-firmware-analysis`
   - `https://github.com/Pinksert/D300-emulator-analysis`（本次并入结论对应 `docs/natural-boot-cf-trace.md`、`docs/b3000112-diff-audit.md`、`docs/cf-fw-update-chain.md`）
 - 已生成文件：
-  - `D700_firmware_bins.zip`（解压出的 `D7000101.bin` 与 `D7000102.bin`）
+  - `firmware/D700_0101.bin` 与 `firmware/D700_0102.bin`（D700 v1.01 / v1.02 明文完整固件，已归档；旧产物 `D700_firmware_bins.zip` 内名为 `D7000101.bin` / `D7000102.bin`）
   - `D300_111_fat64_patch.zip`（旧版归档；当前 v3 的 `B3000111_fat64.bin` 请按 §8 运行 `patch_d300_fat64.py` 生成，不入库）
   - `check_d300_fat32.py`（只读检测与零填充计算脚本）
   - `d300_fat64_research_archive.md`（本归档文档）
