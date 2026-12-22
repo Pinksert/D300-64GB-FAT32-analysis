@@ -29,8 +29,14 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 QEMU = Path(os.environ.get("D300_QEMU", str(Path.home() / "qemu/build-fr/qemu-system-fr")))
-FW111 = Path(os.environ.get(
-    "D300_FW111", str(HERE / "D300-firmware-analysis" / "B3000111.bin")))
+# 原版 B3000111.bin 在固件子模块里已迁至 firmware-archive/v1.11/；兼容旧路径。
+_FW111_CANDIDATES = [
+    Path(os.environ["D300_FW111"]),
+] if os.environ.get("D300_FW111") else [
+    HERE / "D300-firmware-analysis" / "firmware-archive" / "v1.11" / "B3000111.bin",
+    HERE / "D300-firmware-analysis" / "B3000111.bin",
+]
+FW111 = next((p for p in _FW111_CANDIDATES if p.exists()), _FW111_CANDIDATES[0])
 # B3000112.bin 不再入库（太大），从 GitHub Release 下载后放到仓库根目录，
 # 或用 D300_FW112 指定路径；否则回退到 ~/d300work/B3000112.bin。
 FW112_CANDIDATES = [

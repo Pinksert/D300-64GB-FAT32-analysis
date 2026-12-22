@@ -20,7 +20,14 @@ sys.path.insert(0, EMU_DIR)
 import fr_dis  # noqa: E402
 from fr_emu import TABLE, Fr, Mem  # noqa: E402
 
-SRC_FW = os.path.join(HERE, "D300-firmware-analysis", "B3000111.bin")
+SRC_FW_CANDIDATES = [
+    os.environ["D300_FW111"],
+] if os.environ.get("D300_FW111") else [
+    # 固件子模块已把原版镜像归入 firmware-archive/v1.11/；保留旧路径兼容
+    os.path.join(HERE, "D300-firmware-analysis", "firmware-archive", "v1.11", "B3000111.bin"),
+    os.path.join(HERE, "D300-firmware-analysis", "B3000111.bin"),
+]
+SRC_FW = next((p for p in SRC_FW_CANDIDATES if os.path.exists(p)), SRC_FW_CANDIDATES[0])
 DST_FW = os.path.join(HERE, "B3000111_fat64.bin")
 
 BASE = 0x00040000
